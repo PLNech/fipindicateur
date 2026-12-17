@@ -57,19 +57,35 @@ func TestRenderCard(t *testing.T) {
 		view, name string
 		dark       bool
 		verdict    int
+		state      string // "" a known track; else a metadata-wait state below
 	}{
-		{"card", "card-nuit.png", true, 0}, {"card", "card-papier.png", false, 0},
-		{"card", "card-pasmoi-nuit.png", true, -1},
-		{"settings", "reglages-nuit.png", true, 0}, {"settings", "reglages-papier.png", false, 0},
-		{"settings-appli", "reglages-appli-nuit.png", true, 0},
-		{"carton", "carton-nuit.png", true, 0}, {"carton", "carton-papier.png", false, 0},
-		{"carton-zap", "carton-zap-nuit.png", true, 0}, {"carton-up", "carton-up-papier.png", false, 0},
-		{"carton-down", "carton-down-nuit.png", true, 0},
+		{"card", "card-nuit.png", true, 0, ""}, {"card", "card-papier.png", false, 0, ""},
+		{"card", "card-pasmoi-nuit.png", true, -1, ""},
+		{"card", "card-chargement-nuit.png", true, 0, "loading"}, {"card", "card-chargement-papier.png", false, 0, "loading"},
+		{"card", "card-pochette-attendue-nuit.png", true, 0, "cover-pending"}, {"card", "card-pochette-attendue-papier.png", false, 0, "cover-pending"},
+		{"card", "card-sans-titrage-nuit.png", true, 0, "no-meta"}, {"card", "card-sans-titrage-papier.png", false, 0, "no-meta"},
+		{"settings", "reglages-nuit.png", true, 0, ""}, {"settings", "reglages-papier.png", false, 0, ""},
+		{"settings-appli", "reglages-appli-nuit.png", true, 0, ""},
+		{"carton", "carton-nuit.png", true, 0, ""}, {"carton", "carton-papier.png", false, 0, ""},
+		{"carton-zap", "carton-zap-nuit.png", true, 0, ""}, {"carton-up", "carton-up-papier.png", false, 0, ""},
+		{"carton-down", "carton-down-nuit.png", true, 0, ""},
 	} {
 		name, dark, view := r.name, r.dark, r.view
 		snap := snap
 		if r.verdict != 0 {
 			snap.Verdict = r.verdict
+		}
+		if r.state == "loading" || r.state == "no-meta" { // no track known yet
+			snap.Title, snap.Artist, snap.Album, snap.Label, snap.Year = "", "", "", "", 0
+			snap.Show, snap.Cover, snap.Start, snap.End = "", "", 0, 0
+		}
+		switch r.state {
+		case "loading": // a zap to a station that will send its track
+			snap.Loading, snap.Verdict = true, 0
+		case "cover-pending": // the track landed, its cover is downloading
+			snap.Cover, snap.CoverPending, snap.Verdict = "", true, 0
+		case "no-meta": // a station that never sends metadata: its name stands in
+			snap.Station, snap.Verdict = "sacre", 0
 		}
 		path := filepath.Join(dir, name)
 		ok := make(chan bool, 1)

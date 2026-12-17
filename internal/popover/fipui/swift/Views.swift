@@ -132,8 +132,25 @@ struct PlayGlyph: Shape {
     }
 }
 
+/// A placeholder block that breathes while content is on its way. Every
+/// block reads the same clock, so a group pulses as one; the timeline pauses
+/// (a still block at mid tone) under Reduce Motion.
+struct Skeleton: View {
+    let t: Theme
+    var corner: CGFloat = 4
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: still)) { ctx in
+            let wave = still ? 0.5 : 0.5 + 0.5 * sin(ctx.date.timeIntervalSinceReferenceDate * .pi / 0.9)
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(t.hairline.opacity(0.30 + 0.30 * wave))
+        }
+    }
+}
+
 /// The sleeve shown while a track has no cover (a programme without tracks,
-/// a cover still downloading, a fetch that failed): never an empty square.
+/// a station without titles, a fetch that failed): never an empty square.
 struct BlankSleeve: View {
     var body: some View {
         GeometryReader { g in
@@ -208,6 +225,8 @@ private struct Sleeve: View {
         ZStack(alignment: .bottomLeading) {
             if let cover = model.cover {
                 Image(nsImage: cover).resizable().aspectRatio(contentMode: .fill)
+            } else if s.loading || s.coverPending {
+                Skeleton(t: t, corner: 0)
             } else {
                 BlankSleeve()
             }
@@ -264,19 +283,37 @@ private struct Billing: View {
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(t.muted)
             .padding(.bottom, 3)
-            Text(s.title.isEmpty ? s.current.name : s.title)
-                .font(.system(size: 17, weight: .heavy))
-                .tracking(-0.2)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            if !s.artist.isEmpty {
-                Text(s.artist).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            if s.loading {
+                // The track is on its way: hold its place in the shape it
+                // will take (title, artist, credits) so nothing flashes.
+                VStack(alignment: .leading, spacing: 7) {
+                    Skeleton(t: t).frame(width: 190, height: 15)
+                    Skeleton(t: t).frame(width: 120, height: 11)
+                    Skeleton(t: t).frame(width: 150, height: 9)
+                }
+                .padding(.top, 3)
+                .accessibilityElement()
+                .accessibilityLabel("Chargement du titre")
+            } else {
+                trackLines(s)
             }
-            let credits = [s.album, s.year > 0 ? String(s.year) : "", s.label].filter { !$0.isEmpty }
-            if !credits.isEmpty {
-                Text(credits.joined(separator: " · "))
-                    .font(.system(size: 11)).foregroundStyle(t.muted).lineLimit(1)
-            }
+        }
+    }
+
+    @ViewBuilder
+    private func trackLines(_ s: Snapshot) -> some View {
+        Text(s.title.isEmpty ? s.current.name : s.title)
+            .font(.system(size: 17, weight: .heavy))
+            .tracking(-0.2)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
+        if !s.artist.isEmpty {
+            Text(s.artist).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+        }
+        let credits = [s.album, s.year > 0 ? String(s.year) : "", s.label].filter { !$0.isEmpty }
+        if !credits.isEmpty {
+            Text(credits.joined(separator: " · "))
+                .font(.system(size: 11)).foregroundStyle(t.muted).lineLimit(1)
         }
     }
 

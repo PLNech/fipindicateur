@@ -289,7 +289,7 @@ func (p *LivemetaProvider) Watch(ctx context.Context, station stations.Station) 
 	out := make(chan NowPlaying, 1)
 	go func() {
 		defer close(out)
-		if station.MetaID == 0 {
+		if !station.HasLivemeta() {
 			<-ctx.Done() // nothing to poll; ICY handles these
 			return
 		}

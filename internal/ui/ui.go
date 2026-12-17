@@ -76,6 +76,12 @@ type App struct {
 	// so a show is announced once at its start and not re-announced for every
 	// track it plays. Guarded by a.mu.
 	lastShowConcept string
+	// metaWaitUntil: until then, the tuned station's metadata is known to be
+	// on its way (it has a livemeta id and nothing has landed yet), so the
+	// popover draws a skeleton instead of a placeholder that flashes away.
+	// Bounded, so a dead API falls back to the station name. Guarded by mu.
+	metaWaitUntil time.Time
+	metaWaitTimer *time.Timer // fires metaWaitLapsed; guarded by mu
 
 	watchCancel context.CancelFunc
 
@@ -414,6 +420,10 @@ func (a *App) startStation(s stations.Station, play bool) {
 	a.mu.Lock()
 	a.current = s
 	a.mu.Unlock()
+	if prev.Key != s.Key {
+		a.clearNowPlaying(s)
+	}
+	a.awaitMeta(s)
 
 	url := s.StreamURL(a.quality())
 	if sess := a.castSession(); sess != nil {
@@ -444,6 +454,97 @@ func (a *App) startStation(s stations.Station, play bool) {
 			a.onNowPlaying(s, np)
 		}
 	}()
+}
+
+// clearNowPlaying forgets the outgoing station's track on a zap. Without it
+// the label, cover, popover and media center kept the old station's song
+// until the new watcher's first poll landed: a poll that may back off for
+// minutes on error, and that never comes at all on the stations without a
+// livemeta id (their ICY fallback receives no titles, see metadata/icy.go).
+// The station name stands in until real metadata arrives; clearing a.now
+// also makes that first update register as a change, so it flows through
+// the label, history and notification like any new track.
+func (a *App) clearNowPlaying(s stations.Station) {
+	a.mu.Lock()
+	hadShow := a.now.Show != nil || len(a.upcoming) > 0
+	a.now = metadata.NowPlaying{}
+	a.upcoming = nil
+	a.mu.Unlock()
+
+	label := s.Display
+	if s.HasLivemeta() {
+		label += " · …" // the track is on its way: the text says so
+	}
+	a.showStandIn(label, s.Display)
+	// No track to judge until one lands (onNowPlaying enables them again): a
+	// click now would record a like event for a verdict that saves nothing.
+	a.mLike.Disable()
+	a.mDislike.Disable()
+	if a.mpris != nil {
+		a.mpris.UpdateMetadata(metadata.NowPlaying{Title: s.Display})
+	}
+	if hadShow {
+		a.refreshShowMenu()
+		a.refreshCalendarMenu()
+	}
+}
+
+// showStandIn puts a stand-in where the track goes when none is known (a
+// zap, or an émission without titles): label in the tray, title in the media
+// center, no cover and no track link.
+func (a *App) showStandIn(label, title string) {
+	a.nowThrottle.update(label)
+	a.setNowArt(metadata.NowPlaying{}) // no cover: clears the icon
+	a.mVoirLink.Disable()
+	a.publishNowPlaying(metadata.NowPlaying{Title: title})
+}
+
+// metaWaitMax bounds the skeleton: past it, the API is presumed late or
+// down and the card shows the station name instead.
+const metaWaitMax = 20 * time.Second
+
+// awaitMeta opens the skeleton window when s will deliver metadata and
+// nothing is known yet, at startup as after a zap. Any window left by the
+// previous station closes first, so a station that never sends metadata
+// (no livemeta) never inherits a skeleton that cannot resolve. The window
+// closes when metadata lands (endMetaWaitLocked) or at its deadline.
+func (a *App) awaitMeta(s stations.Station) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.endMetaWaitLocked()
+	if !s.HasLivemeta() || !a.now.Empty() || a.now.Show != nil {
+		return
+	}
+	deadline := time.Now().Add(metaWaitMax)
+	a.metaWaitUntil = deadline
+	a.metaWaitTimer = time.AfterFunc(metaWaitMax, func() { a.metaWaitLapsed(s.Display, deadline) })
+}
+
+// endMetaWaitLocked closes the skeleton window (caller holds a.mu).
+func (a *App) endMetaWaitLocked() {
+	if a.metaWaitTimer != nil {
+		a.metaWaitTimer.Stop()
+		a.metaWaitTimer = nil
+	}
+	a.metaWaitUntil = time.Time{}
+}
+
+// metaWaitLapsed ends the wait that set deadline when no metadata answered
+// it: the tray label drops its "…" for the bare station name, as the card
+// drops its skeleton. A later wait or a landing replaced the deadline, so a
+// mismatch means this timer no longer owns the window.
+func (a *App) metaWaitLapsed(display string, deadline time.Time) {
+	a.mu.Lock()
+	lapsed := a.metaWaitUntil.Equal(deadline)
+	if lapsed {
+		a.metaWaitTimer = nil
+		a.metaWaitUntil = time.Time{}
+	}
+	a.mu.Unlock()
+	if lapsed {
+		a.nowThrottle.update(display)
+		a.syncPopover()
+	}
 }
 
 // tintDuration is how long a colour identity takes to change, in the tray: the configured audio fondu, floored by minTintDur so a
@@ -495,6 +596,7 @@ func (a *App) onNowPlaying(s stations.Station, np metadata.NowPlaying) {
 		a.mu.Unlock()
 		return
 	}
+	a.endMetaWaitLocked() // something landed: the skeleton's wait is over
 	changed := hasTrack && (np.Artist != a.now.Artist || np.Title != a.now.Title)
 	// trackCleared: a show-only update replaced a known track (the programme
 	// took over the antenna), so the stale track must leave the label.
@@ -554,9 +656,7 @@ func (a *App) onNowPlaying(s stations.Station, np metadata.NowPlaying) {
 		// tray label, better than a stale track from before it started. Same
 		// throttle as the track label, so the anti-churn contract holds.
 		log.Printf("on air [%s]: %s (émission sans titrage)", s.Key, np.Show.Title)
-		a.nowThrottle.update(np.Show.Title)
-		a.setNowArt(np)       // trackless: np carries no cover, this clears the icon
-		a.mVoirLink.Disable() // no track, no track link
+		a.showStandIn(np.Show.Title, np.Show.Title)
 	}
 
 	if showChanged {
@@ -569,8 +669,6 @@ func (a *App) onNowPlaying(s stations.Station, np metadata.NowPlaying) {
 	// The center replaces its dictionary, so a repeat publish is cheap.
 	if hasTrack {
 		a.publishNowPlaying(np)
-	} else if np.Show != nil && (showChanged || trackCleared) {
-		a.publishNowPlaying(metadata.NowPlaying{Title: np.Show.Title})
 	}
 
 	// A notification, a history-log line and the menu's Historique ring all

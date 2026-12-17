@@ -31,12 +31,17 @@ type Snapshot struct {
 	Label    string    `json:"label"`
 	Show     string    `json:"show"`
 	Cover    string    `json:"cover"` // path of the cached cover PNG, "" when none yet
-	Start    float64   `json:"start"` // unix seconds, 0 when unknown
-	End      float64   `json:"end"`
-	Volume   int       `json:"volume"` // 0..100, the active sink's
-	Muted    bool      `json:"muted"`
-	Verdict  int       `json:"verdict"` // -1 pas pour moi, 0 none, 1 j'aime
-	Settings Settings  `json:"settings"`
+	// CoverPending: the track has a cover that is still downloading.
+	CoverPending bool `json:"cover_pending"`
+	// Loading: the track is on its way (zap or startup on a station with
+	// livemeta), so draw a skeleton rather than a placeholder title.
+	Loading  bool     `json:"loading"`
+	Start    float64  `json:"start"` // unix seconds, 0 when unknown
+	End      float64  `json:"end"`
+	Volume   int      `json:"volume"` // 0..100, the active sink's
+	Muted    bool     `json:"muted"`
+	Verdict  int      `json:"verdict"` // -1 pas pour moi, 0 none, 1 j'aime
+	Settings Settings `json:"settings"`
 }
 
 // Carton is one banner of the card build: the carton d'antenne, a small

@@ -80,6 +80,10 @@ func Wheel() []Station {
 	return out
 }
 
+// HasLivemeta reports whether the station publishes its track on livemeta.
+// The ones that do not never deliver a title (see metadata/icy.go).
+func (s Station) HasLivemeta() bool { return s.MetaID != 0 }
+
 // ByKey returns the station with the given key, or the default (fip) if not found.
 func ByKey(key string) Station {
 	for _, s := range All {

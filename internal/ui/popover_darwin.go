@@ -38,22 +38,27 @@ var (
 var popoverCover struct {
 	sync.Mutex
 	url, path string
+	// fetching: a download for url is under way. It tells "not yet" from
+	// "failed" (path is "" in both), so a dead cover drops the sleeve's
+	// skeleton for the blank art instead of pulsing until the next track.
+	fetching bool
 }
 
-// coverFor returns the cached path for url, or "" while it is unknown, in
-// which case one fetch is started and the popover is marked stale when it
-// lands. A URL asked twice is fetched once; a failed fetch is not retried
-// until the track changes (the blank sleeve stays).
-func (a *App) coverFor(url string) string {
+// coverFor returns the cached path for url ("" while unknown) and whether a
+// download for it is under way. An unknown url starts one fetch, and the
+// popover is marked stale when it lands. A URL asked twice is fetched once; a
+// failed fetch is not retried until the track changes (the blank sleeve stays).
+func (a *App) coverFor(url string) (path string, pending bool) {
 	popoverCover.Lock()
 	defer popoverCover.Unlock()
 	if url == popoverCover.url {
-		return popoverCover.path
+		return popoverCover.path, popoverCover.fetching
 	}
-	popoverCover.url, popoverCover.path = url, ""
+	popoverCover.url, popoverCover.path, popoverCover.fetching = url, "", false
 	if url == "" || a.notif == nil {
-		return ""
+		return "", false
 	}
+	popoverCover.fetching = true
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -61,14 +66,14 @@ func (a *App) coverFor(url string) string {
 		popoverCover.Lock()
 		current := popoverCover.url == url // a zap may have moved on
 		if current {
-			popoverCover.path = path
+			popoverCover.path, popoverCover.fetching = path, false
 		}
 		popoverCover.Unlock()
-		if current && path != "" {
-			a.syncPopover()
+		if current {
+			a.syncPopover() // the cover, or the blank art once it failed
 		}
 	}()
-	return ""
+	return "", true
 }
 
 // wirePopover connects the three directions: click to toggle, actions in,
@@ -126,8 +131,9 @@ func (a *App) syncPopover() {
 func (a *App) popoverSnapshot() popover.Snapshot {
 	cur := a.currentStation()
 	a.mu.Lock()
-	np := a.now
+	np, waitUntil := a.now, a.metaWaitUntil
 	a.mu.Unlock()
+	cover, coverPending := a.coverFor(np.CoverURL)
 
 	s := popover.Snapshot{
 		Playing: a.audible(),
@@ -137,7 +143,10 @@ func (a *App) popoverSnapshot() popover.Snapshot {
 		Album:   np.Album,
 		Label:   np.Label,
 		Year:    np.Year,
-		Cover:   a.coverFor(np.CoverURL),
+		// A known cover still downloading holds the sleeve's skeleton instead
+		// of flashing the blank artwork first.
+		Cover: cover, CoverPending: coverPending,
+		Loading: time.Now().Before(waitUntil),
 		Verdict: a.tasteFor(np),
 	}
 	for _, st := range stations.Wheel() {
