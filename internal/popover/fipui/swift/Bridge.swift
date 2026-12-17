@@ -41,12 +41,20 @@ struct Snapshot: Codable {
     var label = ""
     var show = ""
     var cover = "" // path of the cached cover PNG
+    var coverPending = false // a cover is on its way: hold the sleeve's skeleton
+    var loading = false // the track is on its way: skeleton, not a placeholder
     var start: Double = 0
     var end: Double = 0
     var volume = 60
     var muted = false
     var verdict = 0 // -1 pas pour moi, 0 rien, 1 j'aime
     var settings = Settings()
+
+    enum CodingKeys: String, CodingKey {
+        case playing, station, stations, title, artist, album, year, label, show, cover
+        case coverPending = "cover_pending"
+        case loading, start, end, volume, muted, verdict, settings
+    }
 
     var current: Station {
         stations.first { $0.key == station } ?? Station(key: "fip", name: "FIP", color: "#e2007a")

@@ -71,7 +71,7 @@ func (p *Peeker) store(key string, np NowPlaying) {
 func (p *Peeker) Start(ctx context.Context, all []stations.Station) {
 	i := 0
 	for _, s := range all {
-		if s.MetaID == 0 {
+		if !s.HasLivemeta() {
 			continue
 		}
 		go p.run(ctx, s, time.Duration(i)*700*time.Millisecond)

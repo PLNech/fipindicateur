@@ -75,7 +75,7 @@ func (m *Manager) Watch(ctx context.Context, station stations.Station) <-chan No
 				// track. Let ICY supply the title and graft livemeta's Show onto
 				// it, so the programme stays on air while the real track shows.
 				showOnly := lastLM.Show != nil && lastLM.Empty()
-				stale := station.MetaID == 0 || time.Since(lastLivemeta) > livemetaStaleAfter
+				stale := !station.HasLivemeta() || time.Since(lastLivemeta) > livemetaStaleAfter
 				if showOnly {
 					np.Show = lastLM.Show
 					np.UpcomingShows = lastLM.UpcomingShows
