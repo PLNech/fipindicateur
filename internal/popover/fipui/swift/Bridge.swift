@@ -256,17 +256,29 @@ final class CardController {
         startIdleTimer()
 
         // Clicks in other apps (global) and in our own windows outside the
-        // card (local) dismiss it. A click on our status item is neither: it
-        // reaches toggle, which closes.
+        // card (local) dismiss it. A left click on our status item is neither:
+        // it reaches toggle, which closes.
         let downs: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: downs, handler: { [weak self] _ in self?.close() }) {
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: downs, handler: { [weak self] e in
+            if !Self.togglesCard(e) { self?.close() }
+        }) {
             monitors.append(m)
         }
         if let m = NSEvent.addLocalMonitorForEvents(matching: downs, handler: { [weak self] e in
-            if e.window !== self?.panel, !(e.window?.className.contains("StatusBar") ?? false) { self?.close() }
+            if e.window !== self?.panel, !Self.togglesCard(e) { self?.close() }
             return e
         }) {
             monitors.append(m)
+        }
+    }
+
+    /// A plain left click on the status item, on any screen. The global
+    /// monitor sees it too while the app is inactive.
+    private static func togglesCard(_ e: NSEvent) -> Bool {
+        guard e.type == .leftMouseDown, !e.modifierFlags.contains(.control) else { return false }
+        let at = NSEvent.mouseLocation
+        return NSApp.windows.contains {
+            $0.isVisible && $0.className.contains("StatusBar") && $0.frame.contains(at)
         }
     }
 
